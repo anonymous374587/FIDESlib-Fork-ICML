@@ -10,11 +10,13 @@ void CCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertex
 
     // Carlos A.D. TODO: Equalize levels (+ noise degree) of inputs to reduce unnecessary complexity in computations
 
-    FIDESlib::CKKS::Context& cc = cMat1.cc;
+    Context& cc_ = cMat1.cc_;
+    ContextData& cc = cMat1.cc;
+    
     // Step 1-1: Linear transform for first matrix
-    FIDESlib::CKKS::Ciphertext linearTransform1(cc);
+    FIDESlib::CKKS::Ciphertext linearTransform1(cc_);
     // Step 1-2: Linear transform for second matrix
-    FIDESlib::CKKS::Ciphertext linearTransform2(cc);
+    FIDESlib::CKKS::Ciphertext linearTransform2(cc_);
     linearTransform1.copy(cMat1);
     linearTransform1.dropToLevel(
         std::min(cMat1.getLevel() + cMat1.NoiseLevel - 1, cMat2.getLevel() + cMat1.NoiseLevel - 1 + 1));
@@ -30,11 +32,13 @@ void CCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertex
 
 #if BSGS
     LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1);
+    // std::cout << "#1: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+
 #else
     linearTransform1.multPt(cMat1, precomp.sigmaPlaintexts[0][0]);
 
-    FIDESlib::CKKS::Ciphertext prev_rotation(cc);
-    FIDESlib::CKKS::Ciphertext productCt(cc);
+    FIDESlib::CKKS::Ciphertext prev_rotation(cc_);
+    FIDESlib::CKKS::Ciphertext productCt(cc_);
 
     prev_rotation.copy(cMat1);
     for (size_t i = 1; i < rowSize; i++) {
@@ -56,6 +60,7 @@ void CCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertex
 #if BSGS
 
     LinearTransform(linearTransform2, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0);
+    // std::cout << "#2: " << linearTransform2.getLevel() << ", " << linearTransform2.NoiseLevel << std::endl;
 #else
     linearTransform2.multPt(cMat2, precomp.tauPlaintexts[0]);
 
@@ -74,37 +79,40 @@ void CCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertex
     // Steps 2 and 3: Initial computation
 
 #if BSGS
-    Ciphertext aux(cc);
-    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/, cc.GetRotationKey(-(int)rowSize /*+ 1*/));
+    Ciphertext aux(cc_);
+    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/);
     LinearTransformSpecial(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1,
                            precomp.pts_3_2, 1, rowSize);
+
+    // std::cout << "#3: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+
     cProduct.copy(linearTransform1);
 #else
     cProduct.mult(linearTransform1, linearTransform2, cc.GetEvalKey());
     prev_rotation.copy(linearTransform1);
-    FIDESlib::CKKS::Ciphertext prev_rotation_minus_row(cc);
-    prev_rotation_minus_row.rotate(prev_rotation, -(int)rowSize, cc.GetRotationKey(-(int)rowSize));
-    FIDESlib::CKKS::Ciphertext productCt2(cc);
+    FIDESlib::CKKS::Ciphertext prev_rotation_minus_row(cc_);
+    prev_rotation_minus_row.rotate(prev_rotation, -(int)rowSize);
+    FIDESlib::CKKS::Ciphertext productCt2(cc_);
 
-    FIDESlib::CKKS::Ciphertext prev_rotation2(cc);
+    FIDESlib::CKKS::Ciphertext prev_rotation2(cc_);
     prev_rotation2.copy(linearTransform2);
 
     for (size_t i = 1; i < rowSize; i++) {
         // Step 2
-        prev_rotation.rotate(1, linearTransform1.cc.GetRotationKey(1));
+        prev_rotation.rotate(1);
 
         productCt.multPt(prev_rotation, precomp.phiPlaintexts[i][0]);
 
-        prev_rotation_minus_row.rotate(1, linearTransform1.cc.GetRotationKey(1));
+        prev_rotation_minus_row.rotate(1);
 
         productCt2.multPt(prev_rotation_minus_row, precomp.phiPlaintexts[i][1]);
 
         productCt.add(productCt2);
 
-        prev_rotation2.rotate(rowSize, cc.GetRotationKey(rowSize));
+        prev_rotation2.rotate(rowSize);
 
         // Step 3
-        productCt.mult(prev_rotation2, cc.GetEvalKey());
+        productCt.mult(prev_rotation2);
         cProduct.add(productCt);
     }
 
@@ -117,67 +125,66 @@ void CCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertex
                     FIDESlib::CKKS::Ciphertext& cProduct, const MatrixMatrixProductPrecomputations_GPU& precomp) {
 
     // Step 1-1: Linear transform for first matrix
-    FIDESlib::CKKS::Ciphertext linearTransform1(cMat1.cc);
-    linearTransform1.multPt(cMat1, precomp.sigmaPlaintexts[0][0]);
+    FIDESlib::CKKS::Ciphertext linearTransform1(cMat1.cc_);
 
     for (size_t i = 1; i < rowSize; i++) {
-        FIDESlib::CKKS::Ciphertext rotatedCt(cMat1.cc);
+        FIDESlib::CKKS::Ciphertext rotatedCt(cMat1.cc_);
         rotatedCt.copy(cMat1);
-        rotatedCt.rotate(i, cMat1.cc.GetRotationKey(i));
+        rotatedCt.rotate(i);
 
-        FIDESlib::CKKS::Ciphertext productCt(rotatedCt.cc);
+        FIDESlib::CKKS::Ciphertext productCt(rotatedCt.cc_);
         productCt.multPt(rotatedCt, precomp.sigmaPlaintexts[0][i]);
         linearTransform1.add(productCt);
 
         rotatedCt.copy(cMat1);
-        rotatedCt.rotate(-i, cMat1.cc.GetRotationKey(-i));
+        rotatedCt.rotate(-i);
 
         productCt.multPt(rotatedCt, precomp.sigmaPlaintexts[0][rowSize * rowSize - i]);
         linearTransform1.add(productCt);
     }
 
     // Step 1-2: Linear transform for second matrix
-    FIDESlib::CKKS::Ciphertext linearTransform2(cMat2.cc);
+    FIDESlib::CKKS::Ciphertext linearTransform2(cMat2.cc_);
     linearTransform2.multPt(cMat2, precomp.tauPlaintexts[0]);
 
     for (size_t i = 1; i < rowSize; i++) {
-        FIDESlib::CKKS::Ciphertext rotatedCt(cMat2.cc);
+        FIDESlib::CKKS::Ciphertext rotatedCt(cMat2.cc_);
         rotatedCt.copy(cMat2);
-        rotatedCt.rotate(i * rowSize, cMat2.cc.GetRotationKey(i * rowSize));
+        rotatedCt.rotate(i * rowSize);
 
-        FIDESlib::CKKS::Ciphertext productCt(rotatedCt.cc);
+        FIDESlib::CKKS::Ciphertext productCt(rotatedCt.cc_);
         productCt.multPt(rotatedCt, precomp.tauPlaintexts[i * rowSize]);
         linearTransform2.add(productCt);
     }
 
     // Steps 2 and 3: Initial computation
-    cProduct.mult(linearTransform1, linearTransform2, linearTransform2.cc.GetEvalKey());
+    cProduct.mult(linearTransform1, linearTransform2);
 
     for (size_t i = 1; i < rowSize; i++) {
         // Step 2
-        FIDESlib::CKKS::Ciphertext rotatedCt(linearTransform1.cc);
+        FIDESlib::CKKS::Ciphertext rotatedCt(linearTransform1.cc_);
         rotatedCt.copy(linearTransform1);
-        rotatedCt.rotate(i, linearTransform1.cc.GetRotationKey(i));
+        rotatedCt.rotate(i);
 
-        FIDESlib::CKKS::Ciphertext productCt1(rotatedCt.cc);
+        FIDESlib::CKKS::Ciphertext productCt1(rotatedCt.cc_);
         productCt1.multPt(rotatedCt, precomp.phiPlaintexts[i][0]);
 
         rotatedCt.copy(linearTransform1);
-        rotatedCt.rotate(i - rowSize, linearTransform1.cc.GetRotationKey(i - rowSize));
+        rotatedCt.rotate(i - rowSize);
 
-        FIDESlib::CKKS::Ciphertext productCt2(rotatedCt.cc);
+        FIDESlib::CKKS::Ciphertext productCt2(rotatedCt.cc_);
         productCt2.multPt(rotatedCt, precomp.phiPlaintexts[i][1]);
 
-        FIDESlib::CKKS::Ciphertext linearTransformPhi(productCt1.cc);
+        FIDESlib::CKKS::Ciphertext linearTransformPhi(productCt1.cc_);
         linearTransformPhi.add(productCt1, productCt2);
 
-        FIDESlib::CKKS::Ciphertext linearTransformPsi(linearTransform2.cc);
+        FIDESlib::CKKS::Ciphertext linearTransformPsi(linearTransform2.cc_);
         linearTransformPsi.copy(linearTransform2);
-        linearTransformPsi.rotate(i * rowSize, linearTransform2.cc.GetRotationKey(i * rowSize));
+        linearTransformPsi.rotate(i * rowSize);
 
         // Step 3
-        FIDESlib::CKKS::Ciphertext tempProduct(linearTransformPhi.cc);
-        tempProduct.mult(linearTransformPhi, linearTransformPsi, linearTransformPsi.cc.GetEvalKey());
+        FIDESlib::CKKS::Ciphertext tempProduct(linearTransformPhi.cc_);
+        tempProduct.mult(linearTransformPhi, linearTransformPsi);
         cProduct.add(tempProduct);
     }
 }
@@ -195,24 +202,11 @@ void CCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
         row.reserve(matrix2[0].size());
 
         for (size_t j = 0; j < matrix2[0].size(); j++) {
-
-            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc);
-
-            // auto start_gpu = std::chrono::high_resolution_clock::now();
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
             CCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
-            // auto end_gpu = std::chrono::high_resolution_clock::now();
-            // std::cout << "took: " << (std::chrono::duration_cast<std::chrono::milliseconds>(end_gpu - start_gpu).count())
-            // << " ms." << std::endl;
-
             for (size_t k = 1; k < matrix2.size(); k++) {
-                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc);
-
-                // auto start_gpu = std::chrono::high_resolution_clock::now();
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc_);
                 CCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
-                // auto end_gpu = std::chrono::high_resolution_clock::now();
-                // std::cout << "took: " << (std::chrono::duration_cast<std::chrono::milliseconds>(end_gpu - start_gpu).count())
-                // << " ms." << std::endl;
-
                 dotProd.add(dotProdNew);
             }
             row.emplace_back(std::move(dotProd));
@@ -221,25 +215,302 @@ void CCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
     }
 }
 
-// matrix multiplication with bias
-void CCMMwBias_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
-                   std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix2, uint32_t rowSize,
-                   std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
-                   const MatrixMatrixProductPrecomputations_GPU& precomp,
-                   std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& bias) {
+void CCMMSquare_GPU_masked(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertext& cMat2, uint32_t rowSize,
+                           FIDESlib::CKKS::Ciphertext& cProduct, const MatrixMatrixProductPrecomputations_GPU& precomp,
+                           Plaintext& mask_pt) {
 
+    Context& cc_ = cMat1.cc_;
+    ContextData& cc = cMat1.cc;
+
+    // Step 1-1: Linear transform for first matrix
+    FIDESlib::CKKS::Ciphertext linearTransform1(cc_);
+
+    linearTransform1.copy(cMat1);
+
+    // std::cout << "#1: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+    LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1);
+    // std::cout << "#1: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+
+    // Step 1-2: Linear transform for second matrix
+    FIDESlib::CKKS::Ciphertext linearTransform2(cc_);
+    linearTransform2.copy(cMat2);
+
+    // std::cout << "#2: " << linearTransform2.getLevel() << ", " << linearTransform2.NoiseLevel << std::endl;
+    LinearTransform(linearTransform2, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0);
+    // std::cout << "#2: " << linearTransform2.getLevel() << ", " << linearTransform2.NoiseLevel << std::endl;
+
+    // Steps 2 and 3: Initial computation
+    Ciphertext aux(cc_);
+    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/);
+    LinearTransformSpecial(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1,
+                           precomp.pts_3_2, 1, rowSize, mask_pt);
+
+    // std::cout << "#3: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+
+    cProduct.copy(linearTransform1);
+}
+
+// masked matrix multiplication
+void CCMM_GPU_masked(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                     std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix2, uint32_t rowSize,
+                     std::vector<std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>>& product,
+                     const MatrixMatrixProductPrecomputations_GPU& precomp, Plaintext& mask_pt) {
+    std::vector<std::vector<FIDESlib::CKKS::Ciphertext>> cProduct;
+    cProduct.reserve(matrix1.size());
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix2[0].size());
+
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
+            CCMMSquare_GPU_masked(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp, mask_pt);
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc_);
+                CCMMSquare_GPU_masked(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp, mask_pt);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        cProduct.emplace_back(std::move(row));
+    }
+    product.emplace_back(std::move(cProduct));
+}
+
+// double masking, in and out
+void CCMMSquare_GPU_double_mask(FIDESlib::CKKS::Ciphertext& cMat1, FIDESlib::CKKS::Ciphertext& cMat2, uint32_t rowSize,
+                                FIDESlib::CKKS::Ciphertext& cProduct,
+                                const MatrixMatrixProductPrecomputations_GPU& precomp, PtMasks_GPU& masks, bool head_no,
+                                int token_length, bool if_transpose) {
+
+    Context& cc_ = cMat1.cc_;
+    ContextData& cc = cMat1.cc;
+
+    bool print = false;
+
+    // Step 1-1: Linear transform for first matrix
+    FIDESlib::CKKS::Ciphertext linearTransform1(cc_);
+    linearTransform1.copy(cMat1);
+
+    LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1,
+                    masks.head_masks[head_no]);
+    if (print) std::cout << "#1: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+    if (print) std::cout << "#1, masks: " << masks.head_masks[head_no].c0.getLevel() << ", " << masks.head_masks[head_no].NoiseLevel << std::endl;
+    if (print) std::cout << "#1, pts_2: " << (*precomp.pts_2[0]).c0.getLevel() << ", " << (*precomp.pts_2[0]).NoiseLevel << std::endl;
+
+    // Step 1-2: Linear transform for second matrix
+    FIDESlib::CKKS::Ciphertext linearTransform2(cc_);
+    linearTransform2.copy(cMat2);
+
+    // LinearTransform(linearTransform2, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0, mask_pt);
+
+    if (if_transpose) {
+        LinearTransform(linearTransform2, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0);
+    } else {
+        LinearTransform(linearTransform2, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0, masks.head_masks[head_no]);
+    }
+
+    if (print) std::cout << "#2: " << linearTransform2.getLevel() << ", " << linearTransform2.NoiseLevel << std::endl;
+
+    // Steps 2 and 3: Initial computation
+    Ciphertext aux(cc_);
+    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/);
+    // LinearTransformSpecial(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1,
+    //                        precomp.pts_3_2, 1, rowSize);
+
+    Plaintext masks_double(cc_);
+    masks_double.copy(masks.head_masks[0]);
+    masks_double.multPt(masks_double, masks.row_masks[token_length], true);
+
+    LinearTransformSpecial(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1,
+                           precomp.pts_3_2, 1, rowSize, masks_double);
+
+    if (print) std::cout << "#3: " << linearTransform1.getLevel() << ", " << linearTransform1.NoiseLevel << std::endl;
+
+    cProduct.copy(linearTransform1);
+}
+
+// masked matrix multiplication
+void CCMM_GPU_double_mask(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                          std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix2, uint32_t rowSize,
+                          std::vector<std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>>& product,
+                          const MatrixMatrixProductPrecomputations_GPU& precomp, PtMasks_GPU& masks, bool head_no,
+                          int token_length, bool if_transpose) {
+    std::vector<std::vector<FIDESlib::CKKS::Ciphertext>> cProduct;
+    cProduct.reserve(matrix1.size());
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix2[0].size());
+
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
+            CCMMSquare_GPU_double_mask(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp, masks, head_no,
+                                       token_length, if_transpose);
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc_);
+                CCMMSquare_GPU_double_mask(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp, masks, head_no,
+                                           token_length, if_transpose);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        cProduct.emplace_back(std::move(row));
+    }
+    product.emplace_back(std::move(cProduct));
+}
+
+
+
+void PCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, const FIDESlib::CKKS::Plaintext& pMat2, uint32_t rowSize,
+                    FIDESlib::CKKS::Ciphertext& cProduct, const MatrixMatrixProductPrecomputations_GPU& precomp, uint32_t colSize, int offset) {
+
+    constexpr bool PRINT = true;
+
+    // if (PRINT) std::cout << "0: " << std::endl << std::flush;
+
+    if (colSize == 0) { colSize = rowSize; }
+
+    if (PRINT) std::cout << "rowSize: " << rowSize << ", colSize: " << colSize << std::endl << std::flush;
+    // if (PRINT) std::cout << "pts_1.size(): " << precomp.pts_1.size() << std::endl << std::flush;
+
+    Context& cc_ = cMat1.cc_;
+    ContextData& cc = cMat1.cc;
+
+    // Step 1-1: Linear transform for first matrix
+    FIDESlib::CKKS::Ciphertext linearTransform1(cc_), linearTransform1_2(cc_);
+    linearTransform1.copy(cMat1);
+
+    if (rowSize == colSize){
+        LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1);
+    }
+    else {
+        linearTransform1_2.copy(cMat1);
+        LinearTransform(linearTransform1, rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)colSize + 1);
+        LinearTransform(linearTransform1_2, rowSize, precomp.bStep, precomp.pts_1_r, 1, 0);
+        linearTransform1.add(linearTransform1_2);
+    }
+
+    // if (PRINT) std::cout << "1: " << std::endl << std::flush;
+
+    // Step 1-2: Linear transform for second matrix
+    FIDESlib::CKKS::Plaintext linearTransform2(cc_);
+    linearTransform2.copy(pMat2);
+
+    // if (PRINT) std::cout << "2: " << std::endl << std::flush;
+
+    //LinearTransformPt(linearTransform2, cc, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0);
+
+    // Steps 2 and 3: Initial computation
+    Ciphertext aux(cc_);
+    aux.rotate(linearTransform1, -(int)colSize + 0 /*+ 1*/);
+    LinearTransformSpecialPt(linearTransform1, aux, linearTransform2, colSize, precomp.bStep, precomp.pts_3_1,
+                             precomp.pts_3_2, 1, rowSize);  // LT2 is now plaintext
+
+    // if (PRINT) std::cout << "3: " << std::endl << std::flush;
+
+    // if (offset != 0) {
+    //     linearTransform1.rotate(offset, cc.GetRotationKey(offset));
+    // }
+
+    if (linearTransform1.NoiseLevel == 2)
+        linearTransform1.rescale();
+    cProduct.copy(linearTransform1);
+}
+
+// // PCMM with bias
+// void PCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+//               std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+//               std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+//               const MatrixMatrixProductPrecomputations_GPU& precomp,
+//               std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, uint32_t colSize) {
+//     product.clear();
+//     product.reserve(matrix1.size());
+
+//     if (colSize == 0) { colSize = rowSize; }
+
+//     std::cout << "matrix1.size(): " << matrix1.size() << " x " << matrix1[0].size() << std::endl << std::flush;
+//     std::cout << "matrix2.size(): " << matrix2.size() << " x " << matrix2[0].size() << std::endl << std::flush;
+//     for (size_t i = 0; i < matrix1.size(); i++) {
+//         std::cout << "i: " << i << std::endl << std::flush;
+
+//         std::vector<FIDESlib::CKKS::Ciphertext> row;
+//         row.reserve(matrix2.size());
+
+//         for (size_t k = 0; k < matrix2.size(); k++) {
+//             FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
+//             PCMMSquare_GPU(matrix1[i][k], matrix2[k][0], rowSize, dotProd, precomp, colSize);
+//             for (size_t j = 1; j < matrix2[0].size(); j++) {
+//                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][0].cc_);
+//                 PCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp, colSize);
+//                 dotProd.add(dotProdNew);
+//             }
+//             row.emplace_back(std::move(dotProd));
+//         }
+//         product.emplace_back(std::move(row));
+//     }
+// }
+
+// PCMM with bias
+void PCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+              std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+              std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+              const MatrixMatrixProductPrecomputations_GPU& precomp,
+              std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, uint32_t colSize) {
+    
+    Context& cc_ = matrix1[0][0].cc_;
+    ContextData& cc = matrix1[0][0].cc;
+
+    if (colSize == 0) { colSize = rowSize; }
+
+    // std::cout << "matrix1.size(): " << matrix1.size() << " x " << matrix1[0].size() << std::endl;
+    // std::cout << "matrix2.size(): " << matrix2.size() << " x " << matrix2[0].size() << std::endl;
+    product.clear();
+    product.reserve(matrix1[0].size());
+    for (size_t j = 0; j < matrix1[0].size(); j++) {    // j = 3
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix1.size());
+        for (size_t i = 0; i < matrix1.size(); i++) {   // i = 6
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
+            PCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp, colSize);
+            dotProd.addPt(bias[0][j]);
+            for (size_t k = 1; k < matrix1[0].size(); k++) {    // k = 3
+                // std::cout << "k: " << k << std::endl;
+
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][0].cc_);
+                PCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp, colSize);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        product.emplace_back(std::move(row));
+    }
+}
+
+// PCMM with (masked) bias
+void PCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+              std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+              std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+              const MatrixMatrixProductPrecomputations_GPU& precomp,
+              std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, Plaintext& mask_row) {
+    product.clear();
+    product.reserve(matrix1.size());
     for (size_t i = 0; i < matrix1.size(); i++) {
         std::vector<FIDESlib::CKKS::Ciphertext> row;
         row.reserve(matrix2[0].size());
         for (size_t j = 0; j < matrix2[0].size(); j++) {
-            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc);
-            CCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
-            dotProd.add(bias[0][j]);
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
+            PCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
 
+            Plaintext bias_masked(matrix1[i][0].cc_);
+            bias_masked.copy(bias[0][j]);
+            if (mask_row.NoiseLevel > 1) {
+                mask_row.rescale();
+            }
+            bias_masked.multPt(bias_masked, mask_row, true);
+
+            dotProd.addPt(bias_masked);
             for (size_t k = 1; k < matrix2.size(); k++) {
-                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc);
-                CCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
-                dotProdNew.add(bias[i][j]);
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc_);
+                PCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
                 dotProd.add(dotProdNew);
             }
             row.emplace_back(std::move(dotProd));
@@ -248,10 +519,12 @@ void CCMMwBias_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1
     }
 }
 
+
+/////////////////////////////////////// OLD /////////////////////////////////////// 
 void PCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, const FIDESlib::CKKS::Plaintext& pMat2, uint32_t rowSize,
                     FIDESlib::CKKS::Ciphertext& cProduct, const MatrixMatrixProductPrecomputations_GPU& precomp) {
 
-    FIDESlib::CKKS::Context& cc = cMat1.cc;
+    FIDESlib::CKKS::Context& cc = cMat1.cc_;
     // Step 1-1: Linear transform for first matrix
     FIDESlib::CKKS::Ciphertext linearTransform1(cc);
 
@@ -268,23 +541,18 @@ void PCMMSquare_GPU(FIDESlib::CKKS::Ciphertext& cMat1, const FIDESlib::CKKS::Pla
     linearTransform1.copy(cMat1);
     LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1);
 
-    // Step 1-2: Linear transform for second matrix
-
-    //LinearTransformPt(linearTransform2, cc, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0);
-
     // Steps 2 and 3: Initial computation
     Ciphertext aux(cc);
-    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/, cc.GetRotationKey(-(int)rowSize /*+ 1*/));
+    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/);
     LinearTransformSpecialPt(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1,
                              precomp.pts_3_2, 1,
                              rowSize);  // LT2 is now plaintext
     if (linearTransform1.NoiseLevel == 2)
         linearTransform1.rescale();
-    linearTransform1.dropToLevel(cMat1.getLevel() - 3);
+
     cProduct.copy(linearTransform1);
 }
 
-// PCMM will always have bias
 void PCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
               std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
               std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
@@ -295,11 +563,11 @@ void PCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
         std::vector<FIDESlib::CKKS::Ciphertext> row;
         row.reserve(matrix2[0].size());
         for (size_t j = 0; j < matrix2[0].size(); j++) {
-            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc);
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
             PCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
             dotProd.addPt(bias[0][j]);
             for (size_t k = 1; k < matrix2.size(); k++) {
-                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc);
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc_);
                 PCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
                 dotProd.add(dotProdNew);
             }
@@ -309,12 +577,283 @@ void PCMM_GPU(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
     }
 }
 
+
+
+
+// void PCMMSquare_GPU_masked(FIDESlib::CKKS::Ciphertext& cMat1, const FIDESlib::CKKS::Plaintext& pMat2, uint32_t rowSize,
+//                     std::vector<FIDESlib::CKKS::Ciphertext>& cProduct, const MatrixMatrixProductPrecomputations_GPU& precomp, std::vector<Plaintext>& mask_pt) {
+
+//     FIDESlib::CKKS::Context& cc = cMat1.cc;
+//     // Step 1-1: Linear transform for first matrix
+//     FIDESlib::CKKS::Ciphertext linearTransform1(cc_);
+//     linearTransform1.copy(cMat1);
+//     LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1);
+
+//     // Step 1-2: Linear transform for second matrix
+//     FIDESlib::CKKS::Plaintext linearTransform2(cc_);
+//     linearTransform2.copy(pMat2);
+
+//     //LinearTransformPt(linearTransform2, cc, rowSize, precomp.bStep, precomp.pts_2, rowSize, 0);
+
+//     // Steps 2 and 3: Initial computation
+//     Ciphertext aux(cc_);
+//     aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/, cc.GetRotationKey(-(int)rowSize /*+ 1*/));
+
+//     std::vector<FIDESlib::CKKS::Ciphertext> results;
+//     results.reserve(mask_pt.size());
+//     LinearTransformSpecialPt(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1,
+//                              precomp.pts_3_2, 1, rowSize, mask_pt, results);
+
+//     for (int i = 0; i < results.size(); i++){
+//         if (results[i].NoiseLevel == 2)
+//             results[i].rescale();
+//     }
+
+//     // linearTransform1.dropToLevel(cMat1.getLevel() - 3);
+//     cProduct.reserve(results.size());
+//     for (int i = 0; i < results.size(); i++){
+//         cProduct.emplace_back(std::move(results[i]));
+//     }
+// }
+
+// // PCMM with bias, masked
+// void PCMM_GPU_masked(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+//               std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+//               std::vector<std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>>& product,
+//               const MatrixMatrixProductPrecomputations_GPU& precomp,
+//               std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, std::vector<Plaintext>& mask_pt) {
+
+//     product.reserve(matrix1.size());
+
+//     for (size_t i = 0; i < matrix1.size(); i++) {
+//         std::vector<std::vector<FIDESlib::CKKS::Ciphertext>> row;
+//         row.reserve(matrix2[0].size());
+//         for (size_t j = 0; j < matrix2[0].size(); j++) {
+//             std::vector<FIDESlib::CKKS::Ciphertext> dotProd;
+//             PCMMSquare_GPU_masked(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp, mask_pt);
+//             for (size_t k = 1; k < matrix2.size(); k++) {
+//                 std::vector<FIDESlib::CKKS::Ciphertext> dotProdNew;
+//                 PCMMSquare_GPU_masked(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp, mask_pt);
+//                 for (int m = 0; m < dotProd.size(); m++){
+//                     dotProd[m].add(dotProdNew[m]);
+//                 }
+//             }
+//             for (int m = 0; m < dotProd.size(); m++){
+//                 dotProd[m].addPt(bias[0][j]);
+//             }
+//             row.emplace_back(std::move(dotProd));
+//         }
+//         product.emplace_back(std::move(row));
+//     }
+// }
+
+///// Q, K, V merged
+void PCMMSquare_GPU_merged(FIDESlib::CKKS::Ciphertext& cMat1, const std::vector<FIDESlib::CKKS::Plaintext>& pMat2,
+                           uint32_t rowSize, std::vector<FIDESlib::CKKS::Ciphertext>& cProduct,
+                           const MatrixMatrixProductPrecomputations_GPU& precomp) {
+
+    Context& cc_ = cMat1.cc_;
+    ContextData& cc = cMat1.cc;
+
+    // std::cout << "Step 1-1: ";
+    // auto start_gpu = std::chrono::high_resolution_clock::now();
+
+    // Step 1-1: Linear transform for first matrix
+    FIDESlib::CKKS::Ciphertext linearTransform1(cc_);
+
+    // FIDESlib::CKKS::Plaintext linearTransform2(cc_);
+    linearTransform1.copy(cMat1);
+    linearTransform1.dropToLevel(
+        std::min(cMat1.getLevel() + cMat1.NoiseLevel - 1, pMat2[0].c0.getLevel() + cMat1.NoiseLevel - 1 + 1));
+    // linearTransform2.copy(pMat2);
+
+    assert(cMat1.getLevel() - cMat1.NoiseLevel + 1 >= 3);
+    assert(pMat2[0].c0.getLevel() - pMat2[0].NoiseLevel + 1 >= 2);
+    assert(precomp.pts_1[0]->c0.getLevel() >= cMat1.c0.getLevel() - cMat1.NoiseLevel + 1);
+    assert(precomp.pts_3_1[0]->c0.getLevel() >= cMat1.c0.getLevel() - cMat1.NoiseLevel);
+    linearTransform1.copy(cMat1);
+    LinearTransform(linearTransform1, 2 * rowSize - 1, precomp.bStep, precomp.pts_1, 1, -(int)rowSize + 1);
+
+    // Step 1-2: Linear transform for second matrix
+    std::vector<FIDESlib::CKKS::Plaintext> linearTransform2;
+    for (int i = 0; i < pMat2.size(); i++) {
+        Plaintext lt(cc_);
+        lt.copy(pMat2[i]);
+        linearTransform2.emplace_back(std::move(lt));
+    }
+
+    // auto end_gpu = std::chrono::high_resolution_clock::now();
+    // double time1 = (std::chrono::duration_cast<std::chrono::milliseconds>(end_gpu - start_gpu).count());
+
+    // std::cout << "Step 2 and 3: ";
+    // start_gpu = std::chrono::high_resolution_clock::now();
+
+    // Steps 2 and 3: Initial computation
+    Ciphertext aux(cc_);
+    aux.rotate(linearTransform1, -(int)rowSize /*+ 1*/);
+
+    FIDESlib::CKKS::Ciphertext cProduct1(cc_), cProduct2(cc_), cProduct3(cc_);
+
+    cProduct.reserve(pMat2.size());
+    // K
+    LinearTransformSpecialPt(linearTransform1, aux, linearTransform2[0], rowSize, precomp.bStep, precomp.pts_3_1,
+                             precomp.pts_3_2, 1, rowSize, cProduct1);
+    cProduct.emplace_back(std::move(cProduct1));
+
+    // end_gpu = std::chrono::high_resolution_clock::now();
+    // double time2 = (std::chrono::duration_cast<std::chrono::milliseconds>(end_gpu - start_gpu).count());
+
+    // std::cout << "ratio: " << time1 / time2 << std::endl;
+
+    // Q
+    LinearTransformSpecialPt(linearTransform1, aux, linearTransform2[1], rowSize, precomp.bStep, precomp.pts_3_1,
+                             precomp.pts_3_2, 1, rowSize, cProduct2);
+    cProduct.emplace_back(std::move(cProduct2));
+    // V
+    LinearTransformSpecialPt(linearTransform1, aux, linearTransform2[2], rowSize, precomp.bStep, precomp.pts_3_1,
+                             precomp.pts_3_2, 1, rowSize, cProduct3);
+    cProduct.emplace_back(std::move(cProduct3));
+
+    for (int i = 0; i < cProduct.size(); i++) {
+        if (cProduct[i].NoiseLevel == 2)
+            cProduct[i].rescale();
+    }
+}
+
+void PCMM_GPU_QKV_merged(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Plaintext>>>& matrix2, uint32_t rowSize,
+                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>>& product,
+                         const MatrixMatrixProductPrecomputations_GPU& precomp,
+                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Plaintext>>>& bias) {
+
+    product.clear();
+    product.reserve(3);
+
+    std::vector<std::vector<FIDESlib::CKKS::Ciphertext>> product1, product2, product3;
+    product1.reserve(matrix1.size());
+    product2.reserve(matrix1.size());
+    product3.reserve(matrix1.size());
+
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row, row2, row3;
+        row.reserve(matrix2[0].size());
+        row2.reserve(matrix2[0].size());
+        row3.reserve(matrix2[0].size());
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            std::vector<FIDESlib::CKKS::Ciphertext> dotProd;
+            dotProd.reserve(3);
+            PCMMSquare_GPU_merged(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
+
+            for (size_t m = 0; m < dotProd.size(); ++m)
+                dotProd[m].addPt(bias[0][j][m]);
+
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                std::vector<FIDESlib::CKKS::Ciphertext> dotProdNew;
+                dotProdNew.reserve(3);
+                PCMMSquare_GPU_merged(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
+
+                for (size_t m = 0; m < dotProd.size(); ++m)
+                    dotProd[m].add(dotProdNew[m]);
+            }
+            row.emplace_back(std::move(dotProd[0]));
+            row2.emplace_back(std::move(dotProd[1]));
+            row3.emplace_back(std::move(dotProd[2]));
+        }
+        product1.emplace_back(std::move(row));
+        product2.emplace_back(std::move(row2));
+        product3.emplace_back(std::move(row3));
+    }
+    product.emplace_back(std::move(product1));
+    product.emplace_back(std::move(product2));
+    product.emplace_back(std::move(product3));
+}
+
+// masked bias
+void PCMM_GPU_QKV_merged(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Plaintext>>>& matrix2, uint32_t rowSize,
+                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>>& product,
+                         const MatrixMatrixProductPrecomputations_GPU& precomp,
+                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Plaintext>>>& bias, Plaintext& mask_row) {
+
+    product.clear();
+    product.reserve(3);
+
+    std::vector<std::vector<FIDESlib::CKKS::Ciphertext>> product1, product2, product3;
+    product1.reserve(matrix1.size());
+    product2.reserve(matrix1.size());
+    product3.reserve(matrix1.size());
+
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row, row2, row3;
+        row.reserve(matrix2[0].size());
+        row2.reserve(matrix2[0].size());
+        row3.reserve(matrix2[0].size());
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            std::vector<FIDESlib::CKKS::Ciphertext> dotProd;
+            dotProd.reserve(3);
+            PCMMSquare_GPU_merged(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
+
+            for (size_t m = 0; m < dotProd.size(); ++m) {
+                Plaintext bias_masked(matrix1[i][0].cc_);
+                bias_masked.copy(bias[0][j][m]);
+                bias_masked.multPt(bias_masked, mask_row, true);
+
+                dotProd[m].addPt(bias_masked);
+
+                // dotProd[m].addPt(bias[0][j][m]);
+            }
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                std::vector<FIDESlib::CKKS::Ciphertext> dotProdNew;
+                dotProdNew.reserve(3);
+                PCMMSquare_GPU_merged(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
+
+                for (size_t m = 0; m < dotProd.size(); ++m)
+                    dotProd[m].add(dotProdNew[m]);
+            }
+            row.emplace_back(std::move(dotProd[0]));
+            row2.emplace_back(std::move(dotProd[1]));
+            row3.emplace_back(std::move(dotProd[2]));
+        }
+        product1.emplace_back(std::move(row));
+        product2.emplace_back(std::move(row2));
+        product3.emplace_back(std::move(row3));
+    }
+    product.emplace_back(std::move(product1));
+    product.emplace_back(std::move(product2));
+    product.emplace_back(std::move(product3));
+}
+
+// PCMM without bias
+void PCMM_GPU_NoBias(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                     std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+                     std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+                     const MatrixMatrixProductPrecomputations_GPU& precomp) {
+
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix2[0].size());
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            FIDESlib::CKKS::Ciphertext dotProd(matrix1[i][0].cc_);
+            PCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                FIDESlib::CKKS::Ciphertext dotProdNew(matrix1[i][k].cc_);
+                PCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        product.emplace_back(std::move(row));
+    }
+}
+
+
 // Function to convert lbcrypto precomputations to GPU precomputations
 struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
-    FIDESlib::CKKS::Context& GPUcc, lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& context,
+    FIDESlib::CKKS::Context& GPUcc_, lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& context,
     const MatrixMatrixProductPrecomputations& cpuPrecomp, int bStep, const int levelCP, const int levelCC,
     bool fuse_boot_prescale_CCMM, const int slots) {
 
+    Context& GPUcc = GPUcc_;
     struct MatrixMatrixProductPrecomputations_GPU gpuPrecomp;
     gpuPrecomp.rowSize = cpuPrecomp.rowSize;
 
@@ -334,7 +873,7 @@ struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
 #if BSGS
 #if !EXT
             auto sigmaPt = context->MakeCKKSPackedPlaintext(
-                Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1, GPUcc.L - levelCP);
+                Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1, GPUcc->L - levelCP);
 #else
             auto sigmaPt =
                 encodeExt(context, Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1,
@@ -351,7 +890,7 @@ struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
 #if BSGS
 #if !EXT
             auto sigmaPt = context->MakeCKKSPackedPlaintext(
-                Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[gpuPrecomp.rowSize - 2 - i]), 1, GPUcc.L - levelCP);
+                Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[gpuPrecomp.rowSize - 2 - i]), 1, GPUcc->L - levelCP);
 #else
 
             auto sigmaPt =
@@ -380,7 +919,7 @@ struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
             const auto& tauPt_ = cpuPrecomp.tauPlaintexts[i * gpuPrecomp.rowSize];
             auto values = tauPt_->GetCKKSPackedValue();
             if (fuse_boot_prescale_CCMM) {
-                double scale = FIDESlib::CKKS::GetPreScaleFactor(GPUcc, slots);
+                double scale = FIDESlib::CKKS::GetPreScaleFactor(GPUcc_, slots);
                 //std::cout << scale << std::endl;
                 for (auto& k : values)
                     k *= scale;
@@ -391,7 +930,7 @@ struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
 
 #if BSGS
 #if !EXT
-            auto tauPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[i]), 1, GPUcc.L - levelCC + 1);
+            auto tauPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[i]), 1, GPUcc->L - levelCC);
 #else
 
             auto tauPt = encodeExt(context, Rotate(values, pt_rots[i]), 1, GPUcc.L - level);
@@ -425,7 +964,7 @@ struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
                 auto values = phiPt_->GetCKKSPackedValue();
 #if BSGS
 #if !EXT
-                auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[i]), 1, GPUcc.L - levelCP + 1);
+                auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[i]), 1, GPUcc->L - levelCP + 1);
 #else
                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1,
                                                               GPUcc.L - level);
@@ -460,6 +999,391 @@ struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
     return gpuPrecomp;
 }
 
+// // Function to convert lbcrypto precomputations to GPU precomputations
+// struct MatrixMatrixProductPrecomputations_GPU convertToGPUPrecomputations(
+//     FIDESlib::CKKS::Context& GPUcc, lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& context,
+//     const MatrixMatrixProductPrecomputations& cpuPrecomp, PtMasks_GPU& masks, int bStep, int levelCP, int levelCC,
+//     bool fuse_boot_prescale_CCMM, const int slots) {
+
+//     // Adjustment for the new PCMM
+//     levelCP = levelCP + 1;
+//     levelCC = levelCC + 1;
+
+//     bool print = false;
+
+//     struct MatrixMatrixProductPrecomputations_GPU gpuPrecomp;
+//     gpuPrecomp.rowSize = cpuPrecomp.rowSize;
+//     auto colSize = cpuPrecomp.colSize;
+
+//     if (print) std::cout << "rowSize: " << gpuPrecomp.rowSize << ", colSize: " << colSize << std::endl << std::flush;
+// #if BSGS
+//     gpuPrecomp.bStep = bStep;
+// #endif
+
+//     gpuPrecomp.sigmaPlaintexts.resize(2);
+//     // Convert sigma plaintexts
+//     {
+//         if (print) std::cout << "0: " << std::endl << std::flush;
+//         if (print) std::cout << "--- sigmaPlaintexts[0] ---"<< std::endl << std::flush;
+//         // auto pt_rots = GetLinearTransformPlaintextRotationIndices(colSize + colSize - 1, bStep, 1, -colSize + 1);
+//         auto pt_rots = GetLinearTransformPlaintextRotationIndices(gpuPrecomp.rowSize, bStep, 1, 0);
+
+//         if (print) std::cout << pt_rots.size()  << std::endl << std::flush;
+
+//         for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+//             if (print) std::cout << "i = sigma index: " << i << std::endl << std::flush;
+//             if (print) std::cout << "i + v - 1: " << i + gpuPrecomp.rowSize - 1 << std::endl << std::flush;
+//             if (print) std::cout << "pt_rots[i + gpuPrecomp.rowSize - 1]: " << pt_rots[i + gpuPrecomp.rowSize - 1] << std::endl << std::flush;
+//             const auto& sigmaPt_ = cpuPrecomp.sigmaPlaintexts[i];
+// #if BSGS
+// #if !EXT
+//             auto sigmaPt = context->MakeCKKSPackedPlaintext(
+//                 // Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1, cc_.L - levelCP);
+//                 Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i]), 1, GPUcc->L - levelCP);
+// #else
+//             auto sigmaPt =
+//                 // encodeExt(context, Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1, cc_.L - level);
+//                 encodeExt(context, Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i]), 1, GPUcc->L - level);
+// #endif
+// #endif
+//             auto raw_sigma = FIDESlib::CKKS::GetRawPlainText(context, sigmaPt);
+//             FIDESlib::CKKS::Plaintext sigma_gpu(GPUcc, raw_sigma);
+//             gpuPrecomp.sigmaPlaintexts[0].emplace_back(std::move(sigma_gpu));
+//             // std::cout << "0 index: " << i << std::endl << std::flush;
+//             // std::cout << "0 rot: " << pt_rots[i + gpuPrecomp.rowSize - 1] << std::endl << std::flush;
+//         }
+//         // pt_rots = GetLinearTransformPlaintextRotationIndices(colSize + colSize - 1, bStep, 1, -gpuPrecomp.rowSize + 1);
+//         pt_rots = GetLinearTransformPlaintextRotationIndices(gpuPrecomp.rowSize - 1, bStep, 1, -colSize + 1);
+
+//         if (print)  std::cout << "1: " << std::endl << std::flush;
+//         if (print)  std::cout << "cpuPrecomp.sigmaPlaintexts: " << cpuPrecomp.sigmaPlaintexts.size() << std::endl << std::flush;
+
+//         if (print) std::cout << "--- sigmaPlaintexts[1] ---"<< std::endl << std::flush;
+//         for (int i = 0; i < gpuPrecomp.rowSize - 1; ++i) {
+//             if (print) std::cout << "i: " << i << std::endl << std::flush;
+//             if (print) std::cout << "sigma index: " << gpuPrecomp.rowSize * colSize - 1 - i << std::endl << std::flush;
+//             if (print) std::cout << "pt_rots[gpuPrecomp.rowSize - 2 - i]: " << pt_rots[gpuPrecomp.rowSize - 2 - i] << std::endl << std::flush;
+
+//             const auto& sigmaPt_ = cpuPrecomp.sigmaPlaintexts[gpuPrecomp.rowSize * colSize - 1 - i];
+//             // if (print) std::cout << "colSize - 2 - i: " << colSize - 2 - i << std::endl << std::flush;
+
+// #if BSGS
+// #if !EXT
+//             auto sigmaPt = context->MakeCKKSPackedPlaintext(
+//                 Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[gpuPrecomp.rowSize - 2 - i]), 1, GPUcc->L - levelCP);
+// #else
+
+//             auto sigmaPt =
+//                 encodeExt(context, Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[gpuPrecomp.rowSize - 2 - i]), 1,
+//                           GPUcc->L - level + 1);
+// #endif
+// #endif
+//             auto raw_sigma = FIDESlib::CKKS::GetRawPlainText(context, sigmaPt);
+//             FIDESlib::CKKS::Plaintext sigma_gpu(GPUcc, raw_sigma);
+//             gpuPrecomp.sigmaPlaintexts[1].emplace_back(std::move(sigma_gpu));
+//         }
+//     if (print) std::cout << "2: " << std::endl << std::flush;
+// #if BSGS
+//         if (colSize == gpuPrecomp.rowSize) {
+//             gpuPrecomp.pts_1.resize(2 * gpuPrecomp.rowSize - 1);
+//             for (int i = 0; i < gpuPrecomp.rowSize - 1; ++i) {
+//                 gpuPrecomp.pts_1[gpuPrecomp.rowSize - 2 - i] = &gpuPrecomp.sigmaPlaintexts[1][i];
+//             }
+//             for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+//                 gpuPrecomp.pts_1[i + gpuPrecomp.rowSize - 1] = &gpuPrecomp.sigmaPlaintexts[0][i];
+//             }
+//         }
+//         else {
+//             gpuPrecomp.pts_1.resize(gpuPrecomp.rowSize - 1);
+//             for (int i = 0; i < gpuPrecomp.rowSize - 1; ++i) {
+//                 gpuPrecomp.pts_1[gpuPrecomp.rowSize - 2 - i] = &gpuPrecomp.sigmaPlaintexts[1][i];
+//             }
+//             gpuPrecomp.pts_1_r.resize(gpuPrecomp.rowSize);
+//             for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+//                 gpuPrecomp.pts_1_r[i] = &gpuPrecomp.sigmaPlaintexts[0][i];
+//             }
+//         }
+// #endif
+//     }
+
+// //     gpuPrecomp.sigmaPlaintexts.resize(2);
+// //     // Convert sigma plaintexts
+// //     {
+// //         auto pt_rots =
+// //             GetLinearTransformPlaintextRotationIndices(2 * gpuPrecomp.rowSize - 1, bStep, 1, -gpuPrecomp.rowSize + 1);
+
+// //         for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+
+// //             const auto& sigmaPt_ = cpuPrecomp.sigmaPlaintexts[i];
+// // #if BSGS
+// // #if !EXT
+// //             auto sigmaPt = context->MakeCKKSPackedPlaintext(
+// //                 Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1, cc_.L - levelCP);
+// // #else
+// //             auto sigmaPt =
+// //                 encodeExt(context, Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[i + gpuPrecomp.rowSize - 1]), 1,
+// //                           cc_.L - level);
+// // #endif
+// // #endif
+// //             auto raw_sigma = FIDESlib::CKKS::GetRawPlainText(context, sigmaPt);
+// //             FIDESlib::CKKS::Plaintext sigma_gpu(GPUcc, raw_sigma);
+// //             gpuPrecomp.sigmaPlaintexts[0].emplace_back(std::move(sigma_gpu));
+// //         }
+
+// //         for (int i = 0; i < gpuPrecomp.rowSize - 1; ++i) {
+// //             const auto& sigmaPt_ = cpuPrecomp.sigmaPlaintexts[gpuPrecomp.rowSize * gpuPrecomp.rowSize - 1 - i];
+// // #if BSGS
+// // #if !EXT
+// //             auto sigmaPt = context->MakeCKKSPackedPlaintext(
+// //                 Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[gpuPrecomp.rowSize - 2 - i]), 1, cc_.L - levelCP);
+// // #else
+
+// //             auto sigmaPt =
+// //                 encodeExt(context, Rotate(sigmaPt_->GetCKKSPackedValue(), pt_rots[gpuPrecomp.rowSize - 2 - i]), 1,
+// //                           cc_.L - level + 1);
+// // #endif
+// // #endif
+// //             auto raw_sigma = FIDESlib::CKKS::GetRawPlainText(context, sigmaPt);
+// //             FIDESlib::CKKS::Plaintext sigma_gpu(GPUcc, raw_sigma);
+// //             gpuPrecomp.sigmaPlaintexts[1].emplace_back(std::move(sigma_gpu));
+// //         }
+// // #if BSGS
+// //         gpuPrecomp.pts_1.resize(gpuPrecomp.rowSize * 2 - 1);
+// //         for (int i = 0; i < gpuPrecomp.rowSize - 1; ++i) {
+// //             gpuPrecomp.pts_1[gpuPrecomp.rowSize - 2 - i] = &gpuPrecomp.sigmaPlaintexts[1][i];
+// //         }
+// //         for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+// //             gpuPrecomp.pts_1[i + gpuPrecomp.rowSize - 1] = &gpuPrecomp.sigmaPlaintexts[0][i];
+// //         }
+// // #endif
+// //     }
+
+//     if (print) std::cout << "3: " << std::endl << std::flush;
+//     {
+//         auto pt_rots = GetLinearTransformPlaintextRotationIndices(colSize, bStep, gpuPrecomp.rowSize);
+
+//         for (int i = 0; i < colSize; ++i) {
+//             const auto& tauPt_ = cpuPrecomp.tauPlaintexts[i * gpuPrecomp.rowSize];
+//             auto values = tauPt_->GetCKKSPackedValue();
+//             if (fuse_boot_prescale_CCMM) {
+//                 double scale = FIDESlib::CKKS::GetPreScaleFactor(GPUcc, slots);
+//                 //std::cout << scale << std::endl;
+//                 for (auto& k : values)
+//                     k *= scale;
+//             } else {
+//                 // for (auto& k : values)
+//                 //     k *= 0.001;
+//             }
+
+// #if BSGS
+// #if !EXT
+//             auto tauPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[i]), 1, GPUcc->L - levelCC);
+// #else
+
+//             auto tauPt = encodeExt(context, Rotate(values, pt_rots[i]), 1, GPUcc->L - level);
+// #endif
+// #endif
+//             {
+//                 auto raw_tau = FIDESlib::CKKS::GetRawPlainText(context, tauPt);
+//                 FIDESlib::CKKS::Plaintext tau_gpu(GPUcc, raw_tau);
+//                 gpuPrecomp.tauPlaintexts.emplace_back(std::move(tau_gpu));
+//             }
+//         }
+
+// #if BSGS
+//         gpuPrecomp.pts_2.resize(colSize);
+//         for (int i = 0; i < colSize; ++i) {
+//             gpuPrecomp.pts_2[i] = &gpuPrecomp.tauPlaintexts[i];
+//         }
+// #endif
+//     }
+//     if (print) std::cout << "4: " << std::endl << std::flush;
+
+//     { 
+//         auto pt_rots = GetLinearTransformPlaintextRotationIndices(colSize, bStep, 1, gpuPrecomp.rowSize);
+//         // Convert phi plaintexts
+
+//         int i = 0;
+//         for (const auto& phiVec : cpuPrecomp.phiPlaintexts) {
+//             std::vector<FIDESlib::CKKS::Plaintext> phiGpuVec;
+//             int j = 0;
+//             for (const auto& phiPt_ : phiVec) {
+//                 const auto& tauPt_ = cpuPrecomp.tauPlaintexts[i * gpuPrecomp.rowSize];
+//                 auto values = phiPt_->GetCKKSPackedValue();
+// #if BSGS
+// #if !EXT
+//                 // std::cout << "i mod gpuPrecomp.rowSize: " << i % gpuPrecomp.rowSize << std::endl << std::flush;
+//                 // std::cout << "pt_rots[i mod gpuPrecomp.rowSize]: " << pt_rots[i % gpuPrecomp.rowSize] << std::endl << std::flush;
+
+//                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[(i) % gpuPrecomp.rowSize]), 1, GPUcc->L - levelCP + 1);
+// #else
+//                 // auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1,
+//                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[(i) % gpuPrecomp.rowSize]), 1,
+//                                                               GPUcc->L - level);
+//                 //        auto phiPt = encodeExt(context, Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1, cc_.L - level);
+// #endif
+// #endif
+//                 auto raw_phi = FIDESlib::CKKS::GetRawPlainText(context, phiPt);
+//                 FIDESlib::CKKS::Plaintext phi_gpu(GPUcc, raw_phi);
+
+//                 // NEW PCMM!!!!
+//                 // phi_gpu.multPt(phi_gpu, masks.U_masks[0], true);
+//                 phiGpuVec.emplace_back(std::move(phi_gpu));
+//                 ++j;
+//             }
+//             gpuPrecomp.phiPlaintexts.emplace_back(std::move(phiGpuVec));
+//             ++i;
+//         }
+//     }
+//     if (print) std::cout << "5: " << std::endl << std::flush;
+
+// #if BSGS
+//         gpuPrecomp.pts_3_2.resize(gpuPrecomp.rowSize);
+//         for (int i = 1; i < gpuPrecomp.rowSize; ++i) {
+//         // gpuPrecomp.pts_3_2.resize(colSize);
+//         // std::vector<int> phi_indices;
+//         // phi_indices.resize(colSize);
+//         // phi_indices[0] = 0;
+//         // for (int i = 1; i < colSize; i++){
+//         //     phi_indices[i] = colSize - i;
+//         // }
+
+//         // for (int i = 1; i < colSize; ++i) {
+//         //     gpuPrecomp.pts_3_2[i] = &gpuPrecomp.phiPlaintexts[phi_indices[i]][1];
+//         // }
+//         // gpuPrecomp.pts_3_1.resize(colSize);
+//         // for (int i = 0; i < colSize; ++i) {
+//         //     gpuPrecomp.pts_3_1[i] = &gpuPrecomp.phiPlaintexts[phi_indices[i]][0];
+//         // }
+
+//         gpuPrecomp.pts_3_2.resize(colSize);
+//         for (int i = 1; i < colSize; ++i) {
+//             gpuPrecomp.pts_3_2[i] = &gpuPrecomp.phiPlaintexts[i][1];
+//         }
+//         gpuPrecomp.pts_3_1.resize(gpuPrecomp.rowSize);
+//         for (int i = 0; i < colSize; ++i) {
+//             gpuPrecomp.pts_3_1[i] = &gpuPrecomp.phiPlaintexts[i][0];
+//         }
+// #endif
+//     }
+// //     {
+// //         auto pt_rots = GetLinearTransformPlaintextRotationIndices(gpuPrecomp.rowSize, bStep, 1, 0);
+// //         // Convert phi plaintexts
+
+// //         int i = 0;
+// //         for (const auto& phiVec : cpuPrecomp.phiPlaintexts) {
+// //             std::vector<FIDESlib::CKKS::Plaintext> phiGpuVec;
+// //             int j = 0;
+// //             for (const auto& phiPt_ : phiVec) {
+// //                 const auto& tauPt_ = cpuPrecomp.tauPlaintexts[i * gpuPrecomp.rowSize];
+// //                 auto values = phiPt_->GetCKKSPackedValue();
+// // #if BSGS
+// // #if !EXT
+// //                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(values, pt_rots[i]), 1, cc_.L - levelCP + 1);
+// // #else
+// //                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1,
+// //                                                               cc_.L - level);
+// //                 //        auto phiPt = encodeExt(context, Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1, cc_.L - level);
+// // #endif
+// // #endif
+// //                 auto raw_phi = FIDESlib::CKKS::GetRawPlainText(context, phiPt);
+// //                 FIDESlib::CKKS::Plaintext phi_gpu(GPUcc, raw_phi);
+
+// //                 // NEW PCMM!!!!
+// //                 // phi_gpu.multPt(phi_gpu, masks.U_masks[0], true);
+// //                 phiGpuVec.emplace_back(std::move(phi_gpu));
+// //                 ++j;
+// //             }
+// //             gpuPrecomp.phiPlaintexts.emplace_back(std::move(phiGpuVec));
+// //             ++i;
+// //         }
+
+// // #if BSGS
+// //         gpuPrecomp.pts_3_2.resize(gpuPrecomp.rowSize);
+// //         for (int i = 1; i < gpuPrecomp.rowSize; ++i) {
+// //             gpuPrecomp.pts_3_2[i] = &gpuPrecomp.phiPlaintexts[i][1];
+// //         }
+// //         gpuPrecomp.pts_3_1.resize(gpuPrecomp.rowSize);
+// //         for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+// //             gpuPrecomp.pts_3_1[i] = &gpuPrecomp.phiPlaintexts[i][0];
+// //         }
+// // #endif
+//     // }
+
+//     if (print) std::cout << "6: " << std::endl << std::flush;
+
+//         {
+//         auto pt_rots = GetLinearTransformPlaintextRotationIndices(colSize, bStep, 1, gpuPrecomp.rowSize);
+//         // Convert phi plaintexts
+
+//         int i = 0;
+//         for (const auto& phiVec : cpuPrecomp.phiPlaintexts_new) {
+//             std::vector<FIDESlib::CKKS::Plaintext> phiGpuVec;
+//             int j = 0;
+//             for (const auto& phiPt_ : phiVec) {
+//                 const auto& tauPt_ = cpuPrecomp.tauPlaintexts[i * gpuPrecomp.rowSize];
+//                 auto values = phiPt_->GetCKKSPackedValue();
+// #if BSGS
+// #if !EXT
+//                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(values, 0 /* TODO validate pt_rots[i]*/), 1,
+//                                                               GPUcc->L - levelCP + 1);
+// #else
+//                 auto phiPt = context->MakeCKKSPackedPlaintext(Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1,
+//                                                               GPUcc->L - level);
+//                 //        auto phiPt = encodeExt(context, Rotate(phiPt_->GetCKKSPackedValue(), pt_rots[i]), 1, cc_.L - level);
+// #endif
+// #endif
+//                 auto raw_phi = FIDESlib::CKKS::GetRawPlainText(context, phiPt);
+//                 FIDESlib::CKKS::Plaintext phi_gpu(GPUcc, raw_phi);
+//                 phiGpuVec.emplace_back(std::move(phi_gpu));
+//                 ++j;
+//             }
+//             gpuPrecomp.phiPlaintexts_new.emplace_back(std::move(phiGpuVec));
+//             ++i;
+//         }
+//     if (print) std::cout << "7: " << std::endl << std::flush;
+
+// #if BSGS
+//         gpuPrecomp.pts_3_2_new.resize(colSize);
+//         for (int i = 1; i < colSize; ++i) {
+//             gpuPrecomp.pts_3_2_new[i] = &gpuPrecomp.phiPlaintexts_new[i][1];
+//         }
+//         gpuPrecomp.pts_3_1_new.resize(colSize);
+//         for (int i = 0; i < colSize; ++i) {
+//             gpuPrecomp.pts_3_1_new[i] = &gpuPrecomp.phiPlaintexts_new[i][0];
+//         }
+// #endif
+//     }
+
+//     if (print) std::cout << "8: " << std::endl << std::flush;
+
+//     //gpuPrecomp.tauVectors.resize(gpuPrecomp.rowSize);
+//     //for (int i = 0; i < gpuPrecomp.rowSize; ++i) {
+//     //        gpuPrecomp.tauVectors[i] = cpuPrecomp.tauVectors[i];
+//     //    }
+
+//     // std::cerr << "phi size: " << gpuPrecomp.phiPlaintexts.size()
+//     //       << " phi_new size: " << gpuPrecomp.phiPlaintexts_new.size()
+//     //       << " tau size: " << gpuPrecomp.tauPlaintexts.size() << std::endl;
+
+
+//     return gpuPrecomp;
+// }
+
+// // Direct GPU version of getMatrixMatrixProductPrecomputations
+// struct MatrixMatrixProductPrecomputations_GPU getMatrixMatrixProductPrecomputations_GPU(
+//     FIDESlib::CKKS::Context& GPUcc, lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& context, PtMasks_GPU& masks, int rowSize, int bStep,
+//     const int levelCP, const int levelCC, const bool fuse_boot_prescale_CCMM, const int slots, int colSize) {
+
+//     if (colSize == 0) { colSize = rowSize; }
+//     // First get CPU precomputations
+//     MatrixMatrixProductPrecomputations cpuPrecomp = getMatrixMatrixProductPrecomputations(context, rowSize, colSize);
+
+//     // Then convert to GPU precomputations
+//     return convertToGPUPrecomputations(GPUcc, context, cpuPrecomp, masks, bStep, levelCP, levelCC,
+//                                        fuse_boot_prescale_CCMM, slots);
+// }
+
 // Direct GPU version of getMatrixMatrixProductPrecomputations
 struct MatrixMatrixProductPrecomputations_GPU getMatrixMatrixProductPrecomputations_GPU(
     FIDESlib::CKKS::Context& GPUcc, lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& context, int rowSize, int bStep,
@@ -473,23 +1397,14 @@ struct MatrixMatrixProductPrecomputations_GPU getMatrixMatrixProductPrecomputati
                                        slots);
 }
 
-std::vector<double> getPCMM_bMatrix(std::vector<double> weights, int rowSize) {
-    int slots = weights.size();
-    std::vector<double> data(slots, 0.0);
-    for (int j = 0; j < rowSize; ++j) {
-        for (int i = 0; i < slots / rowSize; ++i) {
-            data[rowSize * i + j] = weights[(rowSize * (slots / rowSize + i + j) + j) % slots];
-        }
-    }
-    return data;
-}
-
-std::vector<int> GenerateMatMulRotationIndices_GPU(int rowSize, int bStep) {
+std::vector<int> GenerateMatMulRotationIndices_GPU(int rowSize, int bStep, int colSize) {
     std::set<int> indices;
+
+    if (colSize == 0) { colSize = rowSize; }
 #if LOW_MEM
 
 #if BSGS
-    std::vector<int> aux = GetLinearTransformRotationIndices(bStep, 1, -rowSize + 1);
+    std::vector<int> aux = GetLinearTransformRotationIndices(bStep, 1 + colSize - rowSize, -rowSize + 1);
     std::vector<int> aux2 = GetLinearTransformRotationIndices(bStep, rowSize, 0);
     for (auto& i : aux)
         indices.insert(i);
@@ -525,20 +1440,227 @@ std::vector<int> GenerateMatMulRotationIndices_GPU(int rowSize, int bStep) {
 
 FIDESlib::CKKS::Ciphertext rotsum_GPU(FIDESlib::CKKS::Ciphertext& in, int blockSize, int padding) {
     { std::cout << "Replace RotSum with CKKS::Accumulate " << std::endl; }
-    Context& cc = in.cc;
+    Context& cc_ = in.cc_;
+    ContextData& cc = in.cc;
 
-    FIDESlib::CKKS::Ciphertext prev_rotation(cc);
+    FIDESlib::CKKS::Ciphertext prev_rotation(cc_);
     prev_rotation.copy(in);
 
     for (int i = 0; i < std::log2(blockSize); ++i) {
         int rot_index = padding * (1 << i);
-        FIDESlib::CKKS::Ciphertext rotated(cc);
+        FIDESlib::CKKS::Ciphertext rotated(cc_);
         rotated.copy(prev_rotation);
-        rotated.rotate(rot_index, cc.GetRotationKey(rot_index), true);
+        rotated.rotate(rot_index, true);
         prev_rotation.add(rotated);
     }
 
     return prev_rotation;
+}
+
+// // Combine 2-D grids into [I][J][3]
+// void CombineQKV_2D_to_3(PtWeights_GPU& weights_layer, FIDESlib::CKKS::Context& cc,
+//                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Plaintext>>>& WeightsQKV,  // [I][J][3]
+//                         std::vector<std::vector<std::vector<FIDESlib::CKKS::Plaintext>>>& BiasQKV      // [I][J][3]
+// ) {
+//     using PT = FIDESlib::CKKS::Plaintext;
+//     const size_t I = weights_layer.Wk.size();
+//     const size_t J = weights_layer.Wk[0].size();
+
+//     WeightsQKV.clear();
+//     BiasQKV.clear();
+//     WeightsQKV.resize(I);
+//     BiasQKV.resize(I);
+
+//     for (size_t i = 0; i < I; ++i) {
+//         WeightsQKV[i].resize(J);
+//         BiasQKV[i].resize(J);
+//         for (size_t j = 0; j < J; ++j) {
+//             WeightsQKV[i][j].reserve(3);
+//             BiasQKV[i][j].reserve(3);
+
+//             // K, Q, V
+//             WeightsQKV[i][j].emplace_back(cc_);
+//             WeightsQKV[i][j].back().copy(weights_layer.Wk[i][j]);
+
+//             WeightsQKV[i][j].emplace_back(cc_);
+//             WeightsQKV[i][j].back().copy(weights_layer.Wq[i][j]);
+
+//             WeightsQKV[i][j].emplace_back(cc_);
+//             WeightsQKV[i][j].back().copy(weights_layer.Wv[i][j]);
+
+//             // bk, bq, bv
+//             BiasQKV[i][j].emplace_back(cc_);
+//             BiasQKV[i][j].back().copy(weights_layer.bk[i][j]);
+
+//             BiasQKV[i][j].emplace_back(cc_);
+//             BiasQKV[i][j].back().copy(weights_layer.bq[i][j]);
+
+//             BiasQKV[i][j].emplace_back(cc_);
+//             BiasQKV[i][j].back().copy(weights_layer.bv[i][j]);
+//         }
+//     }
+// }
+
+// Asymmetrical PCMM, square
+void PCMMSquare_2(FIDESlib::CKKS::Ciphertext& cMat1, const FIDESlib::CKKS::Plaintext& pMat2, uint32_t rowSize,
+                  FIDESlib::CKKS::Ciphertext& cProduct, const MatrixMatrixProductPrecomputations_GPU& precomp) {
+
+    Context& cc_ = cMat1.cc_;
+    ContextData& cc = cMat1.cc;
+
+    FIDESlib::CKKS::Plaintext linearTransform2(cc_);
+    linearTransform2.copy(pMat2);
+
+    // Step 2:
+    Ciphertext linearTransform1(cc_);
+    linearTransform1.copy(cMat1);
+
+    Ciphertext aux(cc_);
+    aux.rotate(linearTransform1, -(int)rowSize);
+
+    LinearTransformSpecialPt_2(linearTransform1, aux, linearTransform2, rowSize, precomp.bStep, precomp.pts_3_1_new,
+                               precomp.pts_3_2_new, 1, rowSize);
+
+    if (linearTransform1.NoiseLevel == 2)
+        linearTransform1.rescale();
+
+    cProduct.copy(linearTransform1);
+}
+
+// Asymmetrical PCMM
+void PCMM_2(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+            std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+            std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+            const MatrixMatrixProductPrecomputations_GPU& precomp,
+            std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, Plaintext& mask_row) {
+    product.clear();
+    product.reserve(matrix1.size());
+
+    Context& cc_ = matrix1[0][0].cc_;
+    ContextData& cc = matrix1[0][0].cc;
+
+    FIDESlib::CKKS::Ciphertext dotProdNew(cc_);
+
+    Plaintext bias_masked(cc_);
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix2[0].size());
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            FIDESlib::CKKS::Ciphertext dotProd(cc_);
+            PCMMSquare_2(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
+
+            bias_masked.copy(bias[0][j]);
+            // if (mask_row.NoiseLevel > 1) {
+            //     mask_row.rescale();
+            // }
+            // bias_masked.multPt(bias_masked, mask_row, true);
+
+            dotProd.addPt(bias_masked);
+            for (size_t k = 1; k < matrix2.size(); k++) {
+
+                PCMMSquare_2(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        product.emplace_back(std::move(row));
+    }
+}
+
+// // Asymmetrical PCMM with delayed normalization and row-masked bias
+void PCMM_2_delayedInv(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                       std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+                       std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+                       const MatrixMatrixProductPrecomputations_GPU& precomp,
+                       std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, Plaintext& mask_row,
+                       std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& factor) {
+    product.clear();
+    product.reserve(matrix1.size());
+
+    Context& cc_ = matrix1[0][0].cc_;
+    ContextData& cc = matrix1[0][0].cc;
+
+    Plaintext bias_masked(cc_);
+    Ciphertext tmp_bias(cc_);
+    FIDESlib::CKKS::Ciphertext dotProdNew(cc_);
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix2[0].size());
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            auto factor_ind = std::min(i, j);
+            FIDESlib::CKKS::Ciphertext dotProd(cc_);
+            PCMMSquare_2(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
+
+            bias_masked.copy(bias[0][j]);
+            if (mask_row.NoiseLevel > 1) {
+                mask_row.rescale();
+            }
+            bias_masked.multPt(bias_masked, mask_row, true);
+
+            tmp_bias.copy(factor[factor_ind][factor_ind]);
+            tmp_bias.dropToLevel(bias_masked.c0.getLevel());
+            tmp_bias.multPt(bias_masked);
+            dotProd.dropToLevel(tmp_bias.getLevel());
+            dotProd.add(tmp_bias);
+
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                PCMMSquare_2(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        product.emplace_back(std::move(row));
+    }
+}
+
+// PCMM with delayed Inv (factored and masked) bias
+void PCMM_GPU_delayedInv(std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& matrix1,
+                         std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& matrix2, uint32_t rowSize,
+                         std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& product,
+                         const MatrixMatrixProductPrecomputations_GPU& precomp,
+                         std::vector<std::vector<FIDESlib::CKKS::Plaintext>>& bias, Plaintext& mask_row,
+                         std::vector<std::vector<FIDESlib::CKKS::Ciphertext>>& factor) {
+    product.clear();
+    product.reserve(matrix1.size());
+
+    Context& cc_ = matrix1[0][0].cc_;
+    ContextData& cc = matrix1[0][0].cc;
+
+    Plaintext bias_masked(cc_);
+    Ciphertext tmp_bias(cc_);
+    FIDESlib::CKKS::Ciphertext dotProdNew(cc_);
+    for (size_t i = 0; i < matrix1.size(); i++) {
+        std::vector<FIDESlib::CKKS::Ciphertext> row;
+        row.reserve(matrix2[0].size());
+        for (size_t j = 0; j < matrix2[0].size(); j++) {
+            auto factor_ind = std::min(i, j);
+            FIDESlib::CKKS::Ciphertext dotProd(cc_);
+            PCMMSquare_GPU(matrix1[i][0], matrix2[0][j], rowSize, dotProd, precomp);
+
+            bias_masked.copy(bias[0][j]);
+            if (mask_row.NoiseLevel > 1) {
+                mask_row.rescale();
+            }
+            // std::cout << "bias[i][j]: "  << bias[i][j].c0.getLevel() << ", " << bias[i][j].NoiseLevel << std::endl;
+            // std::cout << "mask_row: "  << mask_row.c0.getLevel() << ", " << mask_row.NoiseLevel << std::endl;
+            bias_masked.multPt(bias_masked, mask_row, true);
+
+            tmp_bias.copy(factor[factor_ind][factor_ind]);
+            // std::cout << "bias_masked: "  << bias_masked.c0.getLevel() << ", " << bias_masked.NoiseLevel << std::endl;
+            // std::cout << "factor[i][j]: "  << factor[factor_ind][factor_ind].getLevel() << ", " << factor[factor_ind][factor_ind].NoiseLevel << std::endl;
+            tmp_bias.dropToLevel(bias_masked.c0.getLevel());
+            tmp_bias.multPt(bias_masked);
+            dotProd.dropToLevel(tmp_bias.getLevel());
+            dotProd.add(tmp_bias);
+
+            for (size_t k = 1; k < matrix2.size(); k++) {
+                PCMMSquare_GPU(matrix1[i][k], matrix2[k][j], rowSize, dotProdNew, precomp);
+                dotProd.add(dotProdNew);
+            }
+            row.emplace_back(std::move(dotProd));
+        }
+        product.emplace_back(std::move(row));
+    }
 }
 
 }  // namespace FIDESlib::CKKS
