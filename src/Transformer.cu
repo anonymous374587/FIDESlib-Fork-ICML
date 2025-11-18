@@ -1,3 +1,8 @@
+//
+// LICENSE: FIDESLIB AUTHORS
+// THIS FILE IS MODIFIED BY ANONYMOUS374587 FOR SP ARTIFACT SUBMISSION
+//
+
 #include "Transformer.cuh"
 
 #include "CKKS/AccumulateBroadcast.cuh"
